@@ -74,6 +74,17 @@ Generate two Miami plots using:
 
 Both panels must be treated as **GRCh38** data.
 
+Before plotting, filter the lifted CAS data to the **standard human chromosomes**
+only:
+
+- `1` through `22`, `X`, `Y`, and `MT`
+- drop any lifted CAS records on non-standard chromosomes or contigs returned by
+  `liftOver` (for example alternative contigs, patches, or other non-primary
+  sequences)
+- apply this filtering step **after** creating
+  `/workspaces/responsible-ai-workshop/task3/CAS_GRCh38.tsv.gz` and **before**
+  generating any Miami plot or selecting annotated peaks
+
 ### Genome-wide plot
 
 - Output path:
@@ -102,6 +113,9 @@ Both panels must be treated as **GRCh38** data.
   - top panel: `/workspaces/responsible-ai-workshop/task3/CAS_GRCh38.tsv.gz`
   - bottom panel:
     `/workspaces/responsible-ai-workshop/OBiWoW-2026-responsible-ai/data/gwas/IHD.tsv.gz`
+- Use the same standard-chromosome filtering rule as the Task 3 plots, so peak
+  selection and labelling exclude lifted CAS records on non-standard liftOver
+  contigs.
 - Read gene annotations from:
   `/workspaces/responsible-ai-workshop/OBiWoW-2026-responsible-ai/data/annotation/gencode.v50.primary_assembly.genes.gtf.gz`
 - Use only GTF rows where:
@@ -153,6 +167,9 @@ defaults:
 
 - The new gene labels are added to the **genome-wide GRCh38 plot** only; the
   chromosome 19 zoom remains unlabelled.
+- For plotting and annotation, “standard chromosomes” means `1`-`22`, `X`, `Y`
+  and `MT`; lifted CAS records on other GRCh38 contigs are dropped before any
+  plotting or peak selection.
 - The 1 Mb spacing rule is interpreted as **absolute distance >= 1,000,000 bp**
   between selected variants on the same chromosome.
 - Variant ranking is made deterministic by sorting by `p_value`, then

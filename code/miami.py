@@ -64,7 +64,8 @@ def parse_chromosome(value: object) -> int | None:
 
     Supports bare chromosome numbers, `chr`-prefixed names and the common human
     sex/mitochondrial names (`X`, `Y`, `M`, `MT`). Returns ``None`` when the
-    value cannot be interpreted as a supported chromosome.
+    value cannot be interpreted as one of the standard human chromosomes used
+    for plotting (`1`-`22`, `X`, `Y`, `MT`).
     """
     if pd.isna(value):
         return None
@@ -84,7 +85,7 @@ def parse_chromosome(value: object) -> int | None:
         chrom = int(float(text))
     except ValueError:
         return None
-    return chrom if chrom > 0 else None
+    return chrom if 1 <= chrom <= 25 else None
 
 
 def load_gwas(path: str | Path, columns: dict[str, str] | None = None) -> pd.DataFrame:
@@ -102,15 +103,17 @@ def load_gwas(path: str | Path, columns: dict[str, str] | None = None) -> pd.Dat
     Returns
     -------
     pandas.DataFrame with columns ``chrom`` (int64), ``pos`` (int64) and
-    ``p`` (float).  Rows with missing or implausible values (``pos <= 0``,
-    ``p <= 0`` or ``p > 1``) are dropped.
+    ``p`` (float). Rows on non-standard chromosomes/contigs are dropped, as are
+    rows with missing or implausible values (``pos <= 0``, ``p <= 0`` or
+    ``p > 1``).
     """
     columns = dict(DEFAULT_COLUMNS if columns is None else columns)
     df = pd.read_csv(Path(path), sep="\t", usecols=list(columns.values()))
     df = df.rename(columns={name: std for std, name in columns.items()})
-    for col in (CHROM, POS, P):
+    df[CHROM] = df[CHROM].map(parse_chromosome)
+    for col in (POS, P):
         df[col] = pd.to_numeric(df[col], errors="coerce")
-    df = df.dropna()
+    df = df.dropna(subset=[CHROM, POS, P])
     df = df[(df[POS] > 0) & (df[P] > 0) & (df[P] <= 1)]
     df[CHROM] = df[CHROM].astype(np.int64)
     df[POS] = df[POS].astype(np.int64)
