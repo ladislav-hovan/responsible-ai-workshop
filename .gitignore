@@ -3,3 +3,8 @@
 **/__pycache__/
 **/*.png
 **/*.tsv
+
+# Task 3 derived data
+/task3/CAS_GRCh38.tsv.gz
+/task3/CAS_unmapped.bed
+/task3/tmp/
