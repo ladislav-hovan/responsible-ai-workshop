@@ -47,6 +47,8 @@ DEFAULT_BOTTOM_PALETTE = ("#b2182b", "#f4a582")  # reds
 SIGNIFICANCE_COLOR = "#404040"
 GRID_COLOR = "#d9d9d9"
 YLABEL = r"$-\log_{10}(p)$"
+GENE_LABEL_COLUMN = "gene_name"
+GENE_DISTANCE_COLUMN = "gene_distance_bp"
 
 _CHROM_LABELS = {23: "X", 24: "Y", 25: "MT", 26: "M"}
 
@@ -55,6 +57,34 @@ def chrom_label(chrom: int) -> str:
     """Human-readable chromosome label (23 -> "X", 24 -> "Y", ...)."""
     chrom = int(chrom)
     return _CHROM_LABELS.get(chrom, str(chrom))
+
+
+def parse_chromosome(value: object) -> int | None:
+    """Normalise common chromosome representations to integer codes.
+
+    Supports bare chromosome numbers, `chr`-prefixed names and the common human
+    sex/mitochondrial names (`X`, `Y`, `M`, `MT`). Returns ``None`` when the
+    value cannot be interpreted as a supported chromosome.
+    """
+    if pd.isna(value):
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    if text.lower().startswith("chr"):
+        text = text[3:]
+    text = text.upper()
+    if text == "X":
+        return 23
+    if text == "Y":
+        return 24
+    if text in {"M", "MT"}:
+        return 25
+    try:
+        chrom = int(float(text))
+    except ValueError:
+        return None
+    return chrom if chrom > 0 else None
 
 
 def load_gwas(path: str | Path, columns: dict[str, str] | None = None) -> pd.DataFrame:
@@ -85,6 +115,135 @@ def load_gwas(path: str | Path, columns: dict[str, str] | None = None) -> pd.Dat
     df[CHROM] = df[CHROM].astype(np.int64)
     df[POS] = df[POS].astype(np.int64)
     return df.reset_index(drop=True)
+
+
+def load_protein_coding_genes(path: str | Path) -> pd.DataFrame:
+    """Load protein-coding `gene` records from a GENCODE-style GRCh38 GTF.
+
+    The returned DataFrame contains one row per eligible gene with the columns
+    ``chrom`` (integer chromosome code), ``start``, ``end`` and ``gene_name``.
+    Chromosome names are normalised from the GTF `chr` form to the plotting
+    convention used in this repository.
+    """
+    columns = [
+        "chromosome",
+        "source",
+        "feature",
+        "start",
+        "end",
+        "score",
+        "strand",
+        "frame",
+        "attributes",
+    ]
+    genes = pd.read_csv(
+        Path(path),
+        sep="\t",
+        comment="#",
+        names=columns,
+        usecols=[0, 2, 3, 4, 8],
+        compression="infer",
+        dtype={"chromosome": "string", "feature": "string", "attributes": "string"},
+    )
+    genes = genes[genes["feature"] == "gene"].copy()
+    genes[GENE_LABEL_COLUMN] = genes["attributes"].str.extract(
+        r'gene_name "([^"]+)"', expand=False
+    )
+    genes["gene_type"] = genes["attributes"].str.extract(
+        r'gene_type "([^"]+)"', expand=False
+    )
+    genes = genes[
+        (genes["gene_type"] == "protein_coding") & genes[GENE_LABEL_COLUMN].notna()
+    ].copy()
+    genes[CHROM] = genes["chromosome"].map(parse_chromosome)
+    genes["start"] = pd.to_numeric(genes["start"], errors="coerce")
+    genes["end"] = pd.to_numeric(genes["end"], errors="coerce")
+    genes = genes.dropna(subset=[CHROM, "start", "end"])
+    genes[CHROM] = genes[CHROM].astype(np.int64)
+    genes["start"] = genes["start"].astype(np.int64)
+    genes["end"] = genes["end"].astype(np.int64)
+    genes = genes[genes["start"] <= genes["end"]]
+    return genes[[CHROM, "start", "end", GENE_LABEL_COLUMN]].sort_values(
+        [CHROM, "start", "end", GENE_LABEL_COLUMN], kind="mergesort"
+    ).reset_index(drop=True)
+
+
+def select_spaced_lead_variants(
+    df: pd.DataFrame,
+    *,
+    max_variants: int = 6,
+    min_distance_bp: int = 1_000_000,
+) -> pd.DataFrame:
+    """Select up to `max_variants` lead variants, spaced within each chromosome.
+
+    Variants are ranked by ascending p-value, then chromosome and position to
+    make ties deterministic. A candidate is kept only when every already
+    selected variant on the same chromosome is at least `min_distance_bp` away.
+    """
+    ordered = df.sort_values([P, CHROM, POS], kind="mergesort")
+    selected_index: list[int] = []
+    chosen_positions: dict[int, list[int]] = {}
+
+    for idx, row in ordered.iterrows():
+        chrom = int(row[CHROM])
+        pos = int(row[POS])
+        prev_positions = chosen_positions.setdefault(chrom, [])
+        if all(abs(pos - prev_pos) >= min_distance_bp for prev_pos in prev_positions):
+            selected_index.append(idx)
+            prev_positions.append(pos)
+            if len(selected_index) >= max_variants:
+                break
+
+    selected = df.loc[selected_index].copy()
+    selected = selected.sort_values([P, CHROM, POS], kind="mergesort").reset_index(drop=True)
+    selected["selection_rank"] = np.arange(1, len(selected) + 1, dtype=int)
+    return selected
+
+
+def assign_nearest_genes(
+    variants: pd.DataFrame,
+    genes: pd.DataFrame,
+) -> pd.DataFrame:
+    """Annotate selected variants with the nearest protein-coding gene.
+
+    Distance is zero for overlaps with the inclusive GTF gene interval. Ties are
+    resolved deterministically by gene name, then interval coordinates.
+    """
+    if len(variants) == 0:
+        out = variants.copy()
+        out[GENE_LABEL_COLUMN] = pd.Series(dtype="string")
+        out[GENE_DISTANCE_COLUMN] = pd.Series(dtype="int64")
+        return out
+
+    genes_by_chrom = {
+        int(chrom): group[["start", "end", GENE_LABEL_COLUMN]].reset_index(drop=True)
+        for chrom, group in genes.groupby(CHROM, sort=False)
+    }
+
+    annotated_rows: list[dict[str, object]] = []
+    for row in variants.to_dict("records"):
+        chrom = int(row[CHROM])
+        pos = int(row[POS])
+        chrom_genes = genes_by_chrom.get(chrom)
+        if chrom_genes is None or chrom_genes.empty:
+            raise ValueError(
+                f"No protein-coding genes available on chromosome {chrom_label(chrom)}"
+            )
+
+        starts = chrom_genes["start"].to_numpy(dtype=np.int64)
+        ends = chrom_genes["end"].to_numpy(dtype=np.int64)
+        distances = np.where(pos < starts, starts - pos, np.where(pos > ends, pos - ends, 0))
+        min_distance = int(distances.min())
+        nearest = chrom_genes.loc[distances == min_distance].sort_values(
+            [GENE_LABEL_COLUMN, "start", "end"], kind="mergesort"
+        ).iloc[0]
+
+        annotated = dict(row)
+        annotated[GENE_LABEL_COLUMN] = str(nearest[GENE_LABEL_COLUMN])
+        annotated[GENE_DISTANCE_COLUMN] = min_distance
+        annotated_rows.append(annotated)
+
+    return pd.DataFrame(annotated_rows)
 
 
 def _neg_log10(p: pd.Series | np.ndarray) -> np.ndarray:
@@ -236,6 +395,84 @@ def _draw_panel(
     if significance is not None:
         _draw_significance(ax, significance, xmax, _sig_label(significance))
     _style_panel(ax, title)
+
+
+def annotate_miami_peaks(
+    ax: Axes,
+    peaks: pd.DataFrame,
+    *,
+    panel: str,
+    x_col: str = "x",
+    point_color: str,
+    box_color: str,
+    text_size: float = 8.5,
+) -> None:
+    """Highlight selected peaks and annotate them with boxed gene labels.
+
+    Parameters
+    ----------
+    ax:
+        Axis of the panel to annotate.
+    peaks:
+        DataFrame containing at least ``x_col``, ``p``, ``selection_rank`` and
+        ``gene_name``.
+    panel:
+        Either ``"top"`` or ``"bottom"`` to control label placement.
+    """
+    if len(peaks) == 0:
+        return
+    if panel not in {"top", "bottom"}:
+        raise ValueError("panel must be 'top' or 'bottom'")
+
+    ordered = peaks.sort_values(x_col, kind="mergesort").reset_index(drop=True)
+    y = _neg_log10(ordered[P])
+    ordered = ordered.assign(_y=y)
+
+    ax.scatter(
+        ordered[x_col],
+        ordered["_y"],
+        s=34,
+        facecolors=point_color,
+        edgecolors="black",
+        linewidths=0.6,
+        zorder=4,
+    )
+
+    x_offsets = np.linspace(-90, 90, num=len(ordered)) if len(ordered) > 1 else np.array([0.0])
+    base_y_offset = 24 if panel == "top" else -24
+    step_y_offset = 12 if panel == "top" else -12
+
+    for i, (_, row) in enumerate(ordered.iterrows()):
+        dx = float(x_offsets[i])
+        dy = base_y_offset + step_y_offset * i
+        ha = "center" if abs(dx) < 1 else ("left" if dx > 0 else "right")
+        ax.annotate(
+            f"{int(row['selection_rank'])}. {row[GENE_LABEL_COLUMN]}",
+            xy=(float(row[x_col]), float(row["_y"])),
+            xytext=(dx, dy),
+            textcoords="offset points",
+            ha=ha,
+            va="bottom" if panel == "top" else "top",
+            fontsize=text_size,
+            color="black",
+            bbox={
+                "boxstyle": "round,pad=0.25",
+                "facecolor": "white",
+                "edgecolor": box_color,
+                "linewidth": 0.9,
+                "alpha": 0.96,
+            },
+            arrowprops={
+                "arrowstyle": "-",
+                "color": box_color,
+                "linewidth": 0.9,
+                "shrinkA": 4,
+                "shrinkB": 4,
+                "connectionstyle": "arc3,rad=0.0",
+            },
+            zorder=5,
+            clip_on=False,
+        )
 
 
 # --------------------------------------------------------------------------- #
