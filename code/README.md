@@ -1,7 +1,6 @@
-# Task 2 code — Miami plots
+# Task code
 
-Custom Matplotlib code for Miami (mirrored Manhattan) plots of GWAS summary
-statistics. Gene annotation is not included at this stage.
+Custom code for the workshop tasks.
 
 ## Files
 
@@ -9,8 +8,13 @@ statistics. Gene annotation is not included at this stage.
 | --- | --- |
 | `miami.py` | Reusable library: `load_gwas()` (reads `chromosome`, `base_pair_location`, `p_value`), `build_genome_layout()` (shared cumulative x-axis), and the plotting functions `plot_miami_genome()` and `plot_miami_chromosome()`. |
 | `make_miami_original.py` | Entry point that builds the two Task 2 figures from `CAS.tsv.gz` (top panel) and `IHD.tsv.gz` (bottom panel). |
+| `liftover_gwas.py` | Small reusable helpers for point-based GWAS liftover: chromosome-name conversion, gzip/plain-text opening, and BED name handling. |
+| `cas_to_bed_for_liftover.py` | Task 3 preparation step: convert CAS GWAS rows into single-base UCSC BED intervals for `liftOver`. |
+| `cas_liftover_postprocess.py` | Task 3 post-processing step: merge lifted BED coordinates back into the original GWAS table and clean the unmapped BED output. |
 
 ## Usage
+
+### Task 2
 
 From the repository root:
 
@@ -30,6 +34,19 @@ works from any working directory.
 Both panels share one x-axis built from a common genome layout, so identical
 base-pair positions line up vertically. The dashed line marks the standard
 genome-wide significance threshold p = 5e-8.
+
+### Task 3
+
+From the repository root:
+
+```sh
+sh task3/run_cas_liftover.sh
+```
+
+This runs the CAS GRCh37 → GRCh38 conversion with UCSC `liftOver` and writes:
+
+- `task3/CAS_GRCh38.tsv.gz`
+- `task3/CAS_unmapped.bed`
 
 ## Extending
 
