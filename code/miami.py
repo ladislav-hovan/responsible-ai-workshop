@@ -358,6 +358,14 @@ def _panel_ylim(ax: Axes, y: np.ndarray, significance: float | None) -> None:
     ax.set_ylim(0, hi)
 
 
+def _set_panel_ylim(ax: Axes, low: float, high: float) -> None:
+    """Set axis limits in data order while preserving any existing inversion."""
+    inverted = ax.yaxis_inverted()
+    ax.set_ylim(low, high)
+    if inverted:
+        ax.invert_yaxis()
+
+
 def _style_panel(ax: Axes, title: str) -> None:
     """Common panel styling: title, y label, grid and spare spines."""
     ax.set_title(title, fontsize=11)
@@ -428,6 +436,17 @@ def annotate_miami_peaks(
     y = _neg_log10(ordered[P])
     ordered = ordered.assign(_y=y)
 
+    y_low, y_high = sorted(float(v) for v in ax.get_ylim())
+    y_span = max(y_high - y_low, 1.0)
+    required_high = max(y_high, float(ordered["_y"].max()) + max(1.2, 0.3 * y_span))
+    if required_high > y_high:
+        _set_panel_ylim(ax, y_low, required_high)
+        y_high = required_high
+        y_span = max(y_high - y_low, 1.0)
+
+    x_low, x_high = sorted(float(v) for v in ax.get_xlim())
+    x_span = max(x_high - x_low, 1.0)
+
     ax.scatter(
         ordered[x_col],
         ordered["_y"],
@@ -438,21 +457,34 @@ def annotate_miami_peaks(
         zorder=4,
     )
 
-    x_offsets = np.linspace(-90, 90, num=len(ordered)) if len(ordered) > 1 else np.array([0.0])
-    base_y_offset = 24 if panel == "top" else -24
-    step_y_offset = 12 if panel == "top" else -12
+    label_x_margin = 0.035 * x_span
+    label_y_min = y_low + 0.58 * y_span
+    label_y_max = y_high - 0.08 * y_span
+    label_levels = (
+        np.linspace(label_y_max, label_y_min, num=len(ordered))
+        if len(ordered) > 1
+        else np.array([(label_y_min + label_y_max) / 2.0])
+    )
+    x_offsets = (
+        np.linspace(-0.075 * x_span, 0.075 * x_span, num=len(ordered))
+        if len(ordered) > 1
+        else np.array([0.0])
+    )
 
     for i, (_, row) in enumerate(ordered.iterrows()):
-        dx = float(x_offsets[i])
-        dy = base_y_offset + step_y_offset * i
-        ha = "center" if abs(dx) < 1 else ("left" if dx > 0 else "right")
+        label_x = float(np.clip(row[x_col] + x_offsets[i], x_low + label_x_margin, x_high - label_x_margin))
+        preferred_y = max(float(row["_y"]) + 0.08 * y_span, float(label_levels[i]))
+        label_y = float(np.clip(preferred_y, label_y_min, label_y_max))
+        ha = "center" if abs(label_x - float(row[x_col])) < 0.01 * x_span else (
+            "left" if label_x > float(row[x_col]) else "right"
+        )
         ax.annotate(
             f"{int(row['selection_rank'])}. {row[GENE_LABEL_COLUMN]}",
             xy=(float(row[x_col]), float(row["_y"])),
-            xytext=(dx, dy),
-            textcoords="offset points",
+            xytext=(label_x, label_y),
+            textcoords="data",
             ha=ha,
-            va="bottom" if panel == "top" else "top",
+            va="center",
             fontsize=text_size,
             color="black",
             bbox={
@@ -471,7 +503,8 @@ def annotate_miami_peaks(
                 "connectionstyle": "arc3,rad=0.0",
             },
             zorder=5,
-            clip_on=False,
+            clip_on=True,
+            annotation_clip=True,
         )
 
 
