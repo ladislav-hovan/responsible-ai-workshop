@@ -108,7 +108,12 @@ def load_gwas(path: str | Path, columns: dict[str, str] | None = None) -> pd.Dat
     ``p > 1``).
     """
     columns = dict(DEFAULT_COLUMNS if columns is None else columns)
-    df = pd.read_csv(Path(path), sep="\t", usecols=list(columns.values()))
+    df = pd.read_csv(
+        Path(path),
+        sep="\t",
+        usecols=list(columns.values()),
+        dtype={columns[CHROM]: "string"},
+    )
     df = df.rename(columns={name: std for std, name in columns.items()})
     df[CHROM] = df[CHROM].map(parse_chromosome)
     for col in (POS, P):
