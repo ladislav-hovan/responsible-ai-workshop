@@ -17,6 +17,16 @@ sh task3/run_cas_liftover.sh
 - `CAS_GRCh38.tsv.gz` — mapped CAS records with the original GWAS columns kept
   and the `chromosome` and `base_pair_location` columns updated to GRCh38.
 - `CAS_unmapped.bed` — input loci that UCSC `liftOver` could not map.
+- `miami_grch38.png` — genome-wide Miami plot using lifted CAS and original IHD.
+- `miami_grch38_chr19.png` — chromosome 19 Miami plot using lifted CAS and original IHD.
+
+## Plotting
+
+After creating `CAS_GRCh38.tsv.gz`, generate the updated GRCh38 Miami plots with:
+
+```sh
+python code/make_miami_grch38.py
+```
 
 ## Coordinate conventions
 
